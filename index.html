@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#020205">
+  <title>Health Monitor</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0; background: #020205; color: #e0e0e0;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex; justify-content: center; min-height: 100dvh; padding: 16px;
+      overflow-x: hidden;
+    }
+    .app { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; padding-bottom: 24px; }
+    header { text-align: center; margin: 8px 0 4px; }
+    h1 { margin: 0; font-size: 1.6rem; color: #7c4dff; letter-spacing: -0.5px; }
+    .sub { color: rgba(255,255,255,0.35); font-size: 0.85rem; margin-top: 4px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .card {
+      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 20px; padding: 20px; backdrop-filter: blur(12px);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      position: relative; overflow: hidden;
+    }
+    .card-wide { grid-column: 1 / -1; align-items: stretch; }
+    .metric-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .metric-value { font-size: 2.4rem; font-weight: 700; color: #fff; line-height: 1; }
+    .metric-unit { font-size: 0.8rem; color: rgba(255,255,255,0.4); font-weight: 500; }
+    .metric-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1.2px; color: rgba(255,255,255,0.45); margin-top: 6px; }
+    .heart-wrap { position: relative; width: 48px; height: 48px; display: grid; place-items: center; margin-bottom: 6px; }
+    .heart-icon {
+      width: 28px; height: 28px; background: #ff4d6d; position: relative;
+      transform: rotate(-45deg); animation: beat 1s infinite;
+    }
+    .heart-icon::before, .heart-icon::after {
+      content: ''; position: absolute; width: 28px; height: 28px; background: #ff4d6d; border-radius: 50%;
+    }
+    .heart-icon::before { top: -14px; left: 0; }
+    .heart-icon::after { left: 14px; top: 0; }
+    @keyframes beat { 0%,100%{transform:rotate(-45deg) scale(1)} 15%{transform:rotate(-45deg) scale(1.15)} }
+    .progress-track { height: 8px; background: rgba(255,255,255,0.08); border-radius: 4px; margin-top: 14px; overflow: hidden; }
+    .progress-fill { height: 100%; background: linear-gradient(90deg, #00e5ff, #2979ff); width: 0%; transition: width 0.6s cubic-bezier(0.22,1,0.36,1); border-radius: 4px; }
+    .goal-text { display: flex; justify-content: space-between; font-size: 0.75rem; color: rgba(255,255,255,0.35); margin-top: 8px; }
+    .updates { display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto; }
+    .updates::-webkit-scrollbar { display: none; }
+    .update-item {
+      background: rgba(255,255,255,0.04); padding: 12px 14px; border-radius: 14px;
+      font-size: 0.85rem; border-left: 3px solid #7c4dff; animation: slideIn 0.35s ease;
+    }
+    @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+    .update-time { font-size: 0.7rem; color: rgba(255,255,255,0.3); margin-top: 4px; }
+    .sync-bar { text-align: center; font-size: 0.75rem; color: rgba(255,255,255,0.25); padding: 4px; }
+    .live-dot { width: 8px; height: 8px; background: #00e676; border-radius: 50%; box-shadow: 0 0 10px #00e676; animation: livePulse 2s infinite; }
+    @keyframes livePulse { 0%{opacity:1} 50%{opacity:0.4} 100%{opacity:1} }
+    .flex-row { display: flex; align-items: center; gap: 8px; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Health Monitor</h1>
+      <div class="sub">Live Biometric Stream</div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <div class="heart-wrap"><div class="heart-icon" id="heart-icon"></div></div>
+        <div class="metric-value" id="hr-value">--</div>
+        <div class="metric-label">Heart Rate <span class="metric-unit">BPM</span></div>
+      </div>
+
+      <div class="card">
+        <div class="metric-value" id="steps-value">--</div>
+        <div class="metric-label">Steps Today</div>
+        <div class="progress-track"><div class="progress-fill" id="steps-progress"></div></div>
+        <div class="goal-text"><span>Goal</span><span id="goal-value">10,000</span></div>
+      </div>
+
+      <div class="card card-wide">
+        <div class="flex-row" style="margin-bottom:10px;">
+          <div class="live-dot"></div>
+          <div class="metric-label" style="margin:0;">Regular Updates</div>
+        </div>
+        <div class="updates" id="updates-list"></div>
+      </div>
+    </div>
+
+    <div class="sync-bar" id="last-sync">Waiting for sync...</div>
+  </div>
+
+  <script>
+    (function() {
+      'use strict';
+
+      const HealthMonitor = {
+        state: { hr: 72, steps: 1840, goal: 10000, updates: [] },
+        els: {},
+        messages: [
+          'Heart rate variability is within normal range.',
+          'You\'ve been sedentary for 1 hour. Consider standing.',
+          'Resting heart rate is 5% lower than yesterday. Great recovery!',
+          'Step goal progress updated. Keep moving.',
+          'Hydration reminder: drink 250ml water.',
+          'SpO2 estimate stable. No anomalies detected.',
+          'Activity streak: 4 days.',
+          'Evening wind-down recommended in 2 hours.'
+        ],
+
+        init() {
+          this.els.hr = document.getElementById('hr-value');
+          this.els.heart = document.getElementById('heart-icon');
+          this.els.steps = document.getElementById('steps-value');
+          this.els.progress = document.getElementById('steps-progress');
+          this.els.goal = document.getElementById('goal-value');
+          this.els.updates = document.getElementById('updates-list');
+          this.els.sync = document.getElementById('last-sync');
+
+          this.els.goal.textContent = this.state.goal.toLocaleString();
+          this.addUpdate('Monitoring started. Sensors active.');
+          this.render();
+          this.startTimers();
+        },
+
+        startTimers() {
+          this.tick();
+          setInterval(() => this.tick(), 2500);
+          setInterval(() => this.renderSync(), 30000);
+          setTimeout(() => this.renderSync(), 500);
+        },
+
+        tick() {
+          const delta = Math.floor(Math.random() * 7) - 3;
+          this.state.hr = Math.max(58, Math.min(115, this.state.hr + delta));
+          this.state.steps += Math.floor(Math.random() * 5);
+
+          if (Math.random() > 0.65) this.pushRandomUpdate();
+          if (this.state.steps % 500 < 5) this.addUpdate(`Milestone: ${Math.floor(this.state.steps/500)*500} steps reached!`);
+
+          this.render();
+        },
+
+        pushRandomUpdate() {
+          const msg = this.messages[Math.floor(Math.random() * this.messages.length)];
+          this.addUpdate(msg);
+        },
+
+        addUpdate(text) {
+          const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          this.state.updates.unshift({ text, time });
+          if (this.state.updates.length > 20) this.state.updates.pop();
+          this.renderUpdates();
+        },
+
+        render() {
+          this.els.hr.textContent = this.state.hr;
+          this.els.steps.textContent = this.state.steps.toLocaleString();
+          const pct = Math.min(100, (this.state.steps / this.state.goal) * 100);
+          this.els.progress.style.width = pct + '%';
+          const beatDuration = 60 / this.state.hr;
+          this.els.heart.style.animationDuration = beatDuration + 's';
+        },
+
+        renderUpdates() {
+          this.els.updates.innerHTML = this.state.updates.map(u =>
+            `<div class="update-item"><div>${u.text}</div><div class="update-time">${u.time}</div></div>`
+          ).join('');
+        },
+
+        renderSync() {
+          const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          this.els.sync.textContent = `Last sync: ${t} • Mobile Network`;
+        }
+      };
+
+      document.addEventListener('DOMContentLoaded', () => HealthMonitor.init());
+    })();
+  </script>
+</body>
+</html>
